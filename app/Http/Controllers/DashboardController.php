@@ -35,9 +35,20 @@ class DashboardController extends Controller
             ->with('licenseType.children')
             ->first();
 
-        // Get questions progress
-        $totalQuestions = Question::where('is_active', true)->count();
+        // Get user's default license type
+        $defaultLicenseType = $user->default_license_type_id
+            ? LicenseType::with('children')->find($user->default_license_type_id)
+            : null;
+
+        // Get questions progress, counting only the chosen licence's questions
+        $licenseQuestions = Question::where('is_active', true)
+            ->when($defaultLicenseType, fn ($q) => $q->whereHas(
+                'licenseTypes',
+                fn ($q) => $q->whereIn('license_types.id', $defaultLicenseType->children->pluck('id')->push($defaultLicenseType->id))
+            ));
+        $totalQuestions = $licenseQuestions->count();
         $studiedQuestions = UserQuestionProgress::where('user_id', $user->id)
+            ->whereIn('question_id', $licenseQuestions->select('questions.id'))
             ->where(function ($q) {
                 $q->where('times_correct', '>', 0)
                     ->orWhere('times_wrong', '>', 0);
@@ -64,11 +75,6 @@ class DashboardController extends Controller
             ->groupBy('date')
             ->orderBy('date')
             ->get();
-
-        // Get user's default license type
-        $defaultLicenseType = $user->default_license_type_id
-            ? LicenseType::with('children')->find($user->default_license_type_id)
-            : null;
 
         // Calculate pass chance based on question mastery for default license type
         $passChance = $defaultLicenseType
